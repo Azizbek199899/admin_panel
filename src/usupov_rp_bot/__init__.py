@@ -1,0 +1,1 @@
+"""USUPOV RP administration bot."""
