@@ -1,4 +1,0 @@
-aiogram<4,>=3.13
-aiosqlite<1,>=0.20
-python-dotenv<2,>=1.0
-tzdata>=2024.1

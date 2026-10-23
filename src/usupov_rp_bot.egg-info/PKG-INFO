@@ -1,9 +1,0 @@
-Metadata-Version: 2.4
-Name: usupov-rp-bot
-Version: 0.1.0
-Summary: Administration reporting bot for USUPOV RP
-Requires-Python: >=3.11
-Requires-Dist: aiogram<4,>=3.13
-Requires-Dist: aiosqlite<1,>=0.20
-Requires-Dist: python-dotenv<2,>=1.0
-Requires-Dist: tzdata>=2024.1
