@@ -5,7 +5,12 @@ from pathlib import Path
 import aiosqlite
 
 from usupov_rp_bot.database import Database
-from usupov_rp_bot.handlers import _parse_profile_stats, admin_menu_keyboard
+from usupov_rp_bot.config import parse_owner_ids
+from usupov_rp_bot.handlers import (
+    _parse_profile_stats,
+    admin_menu_keyboard,
+    invite_roles_keyboard,
+)
 
 
 class DatabaseWorkflowTests(unittest.IsolatedAsyncioTestCase):
@@ -27,6 +32,85 @@ class DatabaseWorkflowTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(first, "admin")
         self.assertEqual(second, "invalid_code")
+
+    async def test_invite_can_register_new_rank_and_rank_six_can_report(self) -> None:
+        await self.database.create_invite(
+            "112233", "admin", 7199260612, position="admin_curator"
+        )
+        registered_position = await self.database.register(
+            "112233", 1001, "curator", "Admin Curator"
+        )
+
+        self.assertEqual(registered_position, "admin_curator")
+        user = await self.database.get_user(1001)
+        self.assertEqual(user["role"], "admin")
+        self.assertEqual(user["position"], "admin_curator")
+        self.assertTrue(await self.database.save_report(1001, "2026-10-23", 2, 1, 60))
+
+    async def test_pending_report_can_be_corrected(self) -> None:
+        await self.database.create_invite("123456", "admin", 7199260612)
+        await self.database.register("123456", 1001, "admin1", "Admin One")
+        await self.database.save_report(1001, "2026-10-23", 12, 3, 180)
+
+        await self.database.save_report(1001, "2026-10-23", 14, 4, 240)
+        report = await self.database.report_for_day(1001, "2026-10-23")
+
+        self.assertEqual(
+            (report["answered_reports"], report["punishments_issued"], report["played_minutes"]),
+            (14, 4, 240),
+        )
+        await self.database.review_report(report["id"], 7199260612, "approved")
+        self.assertFalse(await self.database.save_report(1001, "2026-10-23", 15, 5, 300))
+
+    async def test_additional_position_is_exclusive_and_can_be_reassigned(self) -> None:
+        for code, user_id, username in (
+            ("123456", 1001, "admin1"),
+            ("234567", 1002, "admin2"),
+        ):
+            await self.database.create_invite(code, "admin", 7199260612)
+            await self.database.register(code, user_id, username, username)
+
+        self.assertTrue(
+            await self.database.assign_additional_position(7199260612, 1001, "umvd_monitor")
+        )
+        self.assertFalse(
+            await self.database.assign_additional_position(7199260612, 1002, "umvd_monitor")
+        )
+        assignments = await self.database.additional_position_assignments("goss")
+        self.assertEqual(len(assignments), 1)
+        self.assertEqual(assignments[0]["user_id"], 1001)
+
+        self.assertTrue(await self.database.remove_additional_position(7199260612, "umvd_monitor"))
+        self.assertTrue(
+            await self.database.assign_additional_position(7199260612, 1002, "umvd_monitor")
+        )
+
+    async def test_technical_ranks_cannot_assign_department_curator_positions(self) -> None:
+        await self.database.create_invite(
+            "123456", "chief", 7199260612, position="tech_specialist"
+        )
+        await self.database.register("123456", 1001, "tech", "Technical Specialist")
+        await self.database.create_invite("234567", "admin", 7199260612)
+        await self.database.register("234567", 1002, "admin", "Admin")
+
+        with self.assertRaises(PermissionError):
+            await self.database.assign_additional_position(1001, 1002, "goss_curator")
+
+    async def test_web_credentials_are_limited_to_leadership(self) -> None:
+        await self.database.create_invite("123456", "admin", 7199260612)
+        await self.database.register("123456", 1001, "admin", "Admin")
+        await self.database.create_invite(
+            "234567", "zga", 7199260612, position="zga"
+        )
+        await self.database.register("234567", 1002, "zga", "ZGA")
+
+        with self.assertRaises(PermissionError):
+            await self.database.create_web_credential(1001, "salt", "hash")
+
+        self.assertTrue(await self.database.create_web_credential(1002, "salt", "hash"))
+        self.assertFalse(await self.database.create_web_credential(1002, "other", "other"))
+        credential = await self.database.get_web_credential(1002)
+        self.assertEqual(credential["password_salt"], "salt")
 
     async def test_report_counts_only_after_approval_and_can_be_resubmitted(self) -> None:
         await self.database.create_invite("123456", "admin", 7199260612)
@@ -114,8 +198,9 @@ class DatabaseWorkflowTests(unittest.IsolatedAsyncioTestCase):
         old_profile = await self.database.set_admin_profile(7199260612, 1001, "Name_Surname", 5)
         self.assertEqual(old_profile, (None, None))
         admins = await self.database.list_admins()
-        self.assertEqual(len(admins), 1)
-        self.assertEqual((admins[0]["nickname"], admins[0]["admin_level"]), ("Name_Surname", 5))
+        self.assertEqual(len(admins), 3)
+        target = next(admin for admin in admins if admin["telegram_id"] == 1001)
+        self.assertEqual((target["nickname"], target["admin_level"]), ("Name_Surname", 5))
 
     async def test_leadership_can_delete_admin_and_same_id_can_register_again(self) -> None:
         await self.database.create_invite("123456", "admin", 7199260612)
@@ -133,7 +218,10 @@ class DatabaseWorkflowTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(await self.database.get_user(1001))
         self.assertFalse(await self.database.save_report(1001, "2026-10-24", 5, 1, 60))
         self.assertIsNone(await self.database.report_for_day(1001, "2026-10-23"))
-        self.assertEqual(await self.database.list_admins(), [])
+        remaining_admins = await self.database.list_admins()
+        self.assertEqual(len(remaining_admins), 2)
+        self.assertIn(7199260612, {admin["telegram_id"] for admin in remaining_admins})
+        self.assertIn(1002, {admin["telegram_id"] for admin in remaining_admins})
 
         async with self.database.connect() as db:
             for table in (
@@ -179,6 +267,30 @@ class DatabaseWorkflowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.database.approved_totals(1001), (0, 0, 0, 0))
         self.assertEqual(await self.database.discipline_counts(1001), (0, 0))
 
+    async def test_chat_administrator_status_and_moderation_action_are_saved(self) -> None:
+        await self.database.set_chat_membership(-100123, "Test Chat", True)
+        self.assertTrue(await self.database.is_chat_enabled(-100123))
+        await self.database.set_chat_administrator(-100123, 1001, "Администратор", True)
+
+        self.assertTrue(await self.database.is_chat_administrator(-100123, 1001))
+
+        await self.database.record_moderation_action(
+            -100123, 7199260612, "warn", 1001, "Тестовое предупреждение"
+        )
+        await self.database.set_chat_administrator(-100123, 1001, None, False)
+
+        self.assertFalse(await self.database.is_chat_administrator(-100123, 1001))
+        active_chats = await self.database.list_active_chats()
+        self.assertEqual(len(active_chats), 1)
+        self.assertEqual(active_chats[0]["chat_id"], -100123)
+        async with self.database.connect() as db:
+            async with db.execute(
+                "SELECT action, target_id, reason FROM moderation_actions WHERE chat_id=?",
+                (-100123,),
+            ) as cursor:
+                row = await cursor.fetchone()
+        self.assertEqual(row, ("warn", 1001, "Тестовое предупреждение"))
+
     async def test_initialize_migrates_existing_users_table(self) -> None:
         legacy_path = Path(self.temp_dir.name) / "legacy.sqlite3"
         async with aiosqlite.connect(legacy_path) as db:
@@ -211,15 +323,38 @@ class DatabaseWorkflowTests(unittest.IsolatedAsyncioTestCase):
         await migrated.initialize(7199260612)
         admins = await migrated.list_admins()
 
-        self.assertEqual(len(admins), 1)
-        self.assertIsNone(admins[0]["nickname"])
-        self.assertIsNone(admins[0]["admin_level"])
+        self.assertEqual(len(admins), 2)
+        legacy_admin = next(admin for admin in admins if admin["telegram_id"] == 1001)
+        self.assertEqual(legacy_admin["position"], "admin")
+        self.assertIsNone(legacy_admin["nickname"])
+        self.assertIsNone(legacy_admin["admin_level"])
         report = await migrated.report_for_day(1001, "2026-10-22")
         self.assertEqual(report["proof_file_id"], None)
         self.assertEqual(report["answered_reports"], 4)
 
 
 class AdminMenuKeyboardTests(unittest.TestCase):
+    def test_project_team_sees_all_seventeen_invite_roles(self) -> None:
+        buttons = [
+            button
+            for row in invite_roles_keyboard("project_team").inline_keyboard
+            for button in row
+        ]
+
+        self.assertEqual(len(buttons), 17)
+        self.assertEqual(buttons[0].text, "1. Младший модератор")
+        self.assertEqual(buttons[-1].text, "17. Команда проекта")
+
+    def test_zga_sees_only_roles_below_its_rank(self) -> None:
+        buttons = [
+            button
+            for row in invite_roles_keyboard("zga").inline_keyboard
+            for button in row
+        ]
+
+        self.assertEqual(len(buttons), 6)
+        self.assertTrue(all(button.callback_data != "invitepos:zga" for button in buttons))
+
     def test_edit_buttons_are_hidden_from_curators(self) -> None:
         curator_buttons = {
             button.callback_data
@@ -240,6 +375,8 @@ class AdminMenuKeyboardTests(unittest.TestCase):
         self.assertIn("adminhelp:setdiscipline", senior_buttons)
         self.assertIn("adminhelp:setadmin", senior_buttons)
         self.assertIn("adminhelp:kickadmin", senior_buttons)
+        self.assertNotIn("additional:start", curator_buttons)
+        self.assertIn("additional:start", senior_buttons)
 
     def test_profile_editor_button_is_only_shown_to_edit_roles(self) -> None:
         curator_buttons = {
@@ -267,6 +404,31 @@ class ProfileStatsParserTests(unittest.TestCase):
             (3, 35, 10, 75, 2, 1),
         )
         self.assertIsNone(_parse_profile_stats("1 3\n2 35\n3 10\n4 1.60\n5 0.0"))
+
+
+class OwnerIdParserTests(unittest.IsolatedAsyncioTestCase):
+    def test_parses_single_and_multiple_owner_ids(self) -> None:
+        self.assertEqual(parse_owner_ids("7199260612"), (7199260612,))
+        self.assertEqual(
+            parse_owner_ids("7199260612, 5337008814,8118313102,7199260612"),
+            (7199260612, 5337008814, 8118313102),
+        )
+
+    def test_rejects_empty_or_non_numeric_ids(self) -> None:
+        for value in ("", "7199260612,", "abc,123"):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                parse_owner_ids(value)
+
+    async def test_database_initializes_multiple_chief_accounts(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            database = Database(str(Path(folder) / "owners.sqlite3"), "owners-pepper-0123456789")
+            await database.initialize((7199260612, 5337008814, 8118313102))
+
+            for owner_id in (7199260612, 5337008814, 8118313102):
+                owner = await database.get_user(owner_id)
+                self.assertIsNotNone(owner)
+                self.assertEqual(owner["role"], "chief")
+                self.assertEqual(owner["position"], "project_team")
 
 
 if __name__ == "__main__":

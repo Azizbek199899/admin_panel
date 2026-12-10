@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>USUPOV Control · Админ-панель</title>
+  <link rel="stylesheet" href="/static/panel.css">
+</head>
+<body class="app-shell">
+  <aside class="sidebar">
+    <a class="brand" href="/?section=overview">
+      <span class="brand-mark">U</span>
+      <span class="brand-copy">USUPOV <b>CONTROL</b><small>ADMINISTRATION</small></span>
+    </a>
+    <div class="nav-caption">РАБОЧЕЕ ПРОСТРАНСТВО</div>
+    <nav class="main-nav" aria-label="Разделы панели">
+      <a class="nav-link {{ 'is-active' if section == 'overview' else '' }}" href="/?section=overview"><span>◫</span> Обзор</a>
+      <a class="nav-link {{ 'is-active' if section == 'reports' else '' }}" href="/?section=reports"><span>▤</span> Отчёты {% if pending_count %}<i class="nav-count">{{ pending_count }}</i>{% endif %}</a>
+      <a class="nav-link {{ 'is-active' if section == 'admins' else '' }}" href="/?section=admins"><span>♙</span> Администраторы</a>
+      <a class="nav-link {{ 'is-active' if section == 'invites' else '' }}" href="/?section=invites"><span>＋</span> Приглашения</a>
+      <a class="nav-link {{ 'is-active' if section == 'positions' else '' }}" href="/?section=positions"><span>⌘</span> Доп. должности</a>
+    </nav>
+    <div class="sidebar-bottom">
+      <div class="access-label"><span class="status-dot"></span> ЛОКАЛЬНЫЙ ДОСТУП</div>
+      <div class="account-line">
+        <span class="avatar">{{ actor_label[:1] }}</span>
+        <span class="account-copy"><b>{{ actor_label }}</b><small>ID {{ actor['telegram_id'] }}</small></span>
+      </div>
+      <form action="/logout" method="post">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button class="logout-button" type="submit">Выйти <span aria-hidden="true">↗</span></button>
+      </form>
+    </div>
+  </aside>
+
+  <main class="main-area">
+    <header class="topbar">
+      <div><p class="eyebrow">USUPOV RP / CONTROL ROOM</p><h1>{% if section == 'overview' %}Обзор{% elif section == 'reports' %}Проверка отчётов{% elif section == 'admins' %}Администраторы{% elif section == 'invites' %}Приглашения{% else %}Дополнительные должности{% endif %}</h1></div>
+      <div class="topbar-meta"><span class="live-dot"></span> ДАННЫЕ SQLITE <span class="topbar-divider"></span> {{ actor_label }}</div>
+    </header>
+
+    {% if flash %}<div class="notice notice-{{ flash.kind }}" role="status">{{ flash.message }}</div>{% endif %}
+
+    {% if section == 'overview' %}
+      <section class="metric-grid" aria-label="Сводка">
+        <article class="metric metric-dark"><span class="metric-label">ОЖИДАЮТ ПРОВЕРКИ</span><strong>{{ pending_count }}</strong><span class="metric-note">Отчёты на решение руководства</span><span class="metric-index">01</span></article>
+        <article class="metric metric-lime"><span class="metric-label">АДМИНИСТРАТОРЫ</span><strong>{{ admin_count }}</strong><span class="metric-note">Активные аккаунты рангов 1–6</span><span class="metric-index">02</span></article>
+        <article class="metric metric-paper"><span class="metric-label">ДОП. ДОЛЖНОСТИ</span><strong>{{ occupied_count }}<small> / 14</small></strong><span class="metric-note">Занятые позиции ГОСС и ОПГ</span><span class="metric-index">03</span></article>
+      </section>
+      <section class="content-section overview-section">
+        <div class="section-heading"><div><p class="eyebrow">ОЧЕРЕДЬ</p><h2>Последние отчёты</h2></div><a class="text-link" href="/?section=reports">Все отчёты <span>→</span></a></div>
+        {% if pending_reports %}
+          <div class="table-wrap"><table><thead><tr><th>АДМИНИСТРАТОР</th><th>ДАТА</th><th>РЕПОРТЫ</th><th>НАКАЗАНИЯ</th><th>ВРЕМЯ</th><th>РЕШЕНИЕ</th></tr></thead><tbody>
+          {% for report in pending_reports[:6] %}<tr><td class="person-cell"><b>{{ report['full_name'] }}</b><small>ID {{ report['user_id'] }}</small></td><td>{{ report['game_day'] }}</td><td>{{ report['answered_reports'] }}</td><td>{{ report['punishments_issued'] }}</td><td>{{ report['played_minutes'] }} мин</td><td><span class="pill pill-pending">На проверке</span></td></tr>{% endfor %}
+          </tbody></table></div>
+        {% else %}<div class="empty-state"><span class="empty-mark">✓</span><b>Очередь чиста</b><p>Новых отчётов на проверке нет.</p></div>{% endif %}
+      </section>
+
+    {% elif section == 'reports' %}
+      <section class="content-section">
+        <div class="section-heading"><div><p class="eyebrow">ДЕЙСТВИЕ ТРЕБУЕТСЯ</p><h2>Отчёты на проверке</h2></div><span class="count-chip">{{ pending_count }} ожидают</span></div>
+        {% if pending_reports %}<div class="table-wrap"><table><thead><tr><th>АДМИНИСТРАТОР</th><th>ДАТА</th><th>РЕПОРТЫ</th><th>НАКАЗАНИЯ</th><th>ВРЕМЯ</th><th>ДОКАЗАТЕЛЬСТВО</th><th>РЕШЕНИЕ</th></tr></thead><tbody>
+        {% for report in pending_reports %}<tr><td class="person-cell"><b>{{ report['full_name'] }}</b><small>ID {{ report['user_id'] }}</small></td><td>{{ report['game_day'] }}</td><td>{{ report['answered_reports'] }}</td><td>{{ report['punishments_issued'] }}</td><td>{{ report['played_minutes'] }} мин</td><td>{% if report['proof_file_id'] %}<span class="proof-state">Фото приложено</span>{% else %}<span class="muted">Нет фото</span>{% endif %}</td><td><div class="inline-actions">
+          <form action="/reports/{{ report['id'] }}/review" method="post"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="status" value="approved"><button class="icon-button approve" title="Одобрить отчёт" aria-label="Одобрить">✓</button></form>
+          <form action="/reports/{{ report['id'] }}/review" method="post"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="status" value="rejected"><button class="icon-button reject" title="Отклонить отчёт" aria-label="Отклонить">×</button></form>
+        </div></td></tr>{% endfor %}
+        </tbody></table></div>{% else %}<div class="empty-state"><span class="empty-mark">✓</span><b>Очередь чиста</b><p>Новых отчётов на проверке нет.</p></div>{% endif %}
+      </section>
+
+    {% elif section == 'admins' %}
+      <section class="content-section">
+        <div class="section-heading"><div><p class="eyebrow">КОМАНДА</p><h2>Профили и управление</h2></div><span class="count-chip">{{ admin_count }} аккаунтов</span></div>
+        {% if admins %}<div class="staff-list">
+        {% for admin in admins %}<article class="staff-row">
+          <div class="staff-identity"><span class="staff-avatar">{{ (admin['nickname'] or admin['full_name'])[:1] }}</span><div><b>{{ admin['nickname'] or admin['full_name'] }}</b><small>{{ admin['position_label'] }} · ID {{ admin['telegram_id'] }}</small></div></div>
+          <div class="staff-stats"><span><b>{{ admin['approved_reports'] }}</b><small>ОТЧЁТОВ</small></span><span><b>{{ admin['answered_reports'] }}</b><small>РЕПОРТОВ</small></span><span><b>{{ admin['warnings'] }} / {{ admin['reprimands'] }}</b><small>ВЗЫСКАНИЯ</small></span></div>
+          <details class="staff-actions"><summary>Управление <span>⌄</span></summary><div class="action-panels">
+            <form action="/admins/profile" method="post" class="form-block"><h3>Игровой профиль</h3><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="target_id" value="{{ admin['telegram_id'] }}"><label>Ник<input name="nickname" value="{{ admin['nickname'] or '' }}" maxlength="64" required></label><label>Уровень<input name="admin_level" type="number" min="1" max="999999" value="{{ admin['admin_level'] or 1 }}" required></label><button class="button button-small button-outline">Сохранить</button></form>
+            <form action="/admins/discipline" method="post" class="form-block"><h3>Выдать взыскание</h3><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="target_id" value="{{ admin['telegram_id'] }}"><label>Вид<select name="kind"><option value="warning">Предупреждение</option><option value="reprimand">Выговор</option></select></label><label>Причина<input name="reason" maxlength="500" required></label><button class="button button-small button-outline">Выдать</button></form>
+            <form action="/admins/discipline-count" method="post" class="form-block"><h3>Количество взысканий</h3><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="target_id" value="{{ admin['telegram_id'] }}"><label>Вид<select name="kind"><option value="warning">Предупреждения</option><option value="reprimand">Выговоры</option></select></label><label>Новое количество<input name="count" type="number" min="0" max="1000000" value="{{ admin['warnings'] }}" required></label><button class="button button-small button-outline">Обновить</button></form>
+            <form action="/admins/stats" method="post" class="form-block"><h3>Итоги профиля</h3><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="target_id" value="{{ admin['telegram_id'] }}"><div class="field-grid"><label>Одобрено<input name="approved_reports" type="number" min="0" value="{{ admin['approved_reports'] }}" required></label><label>Репорты<input name="answered_reports" type="number" min="0" value="{{ admin['answered_reports'] }}" required></label><label>Наказания<input name="punishments_issued" type="number" min="0" value="{{ admin['punishments_issued'] }}" required></label><label>Минуты<input name="played_minutes" type="number" min="0" value="{{ admin['played_minutes'] }}" required></label><label>Предупреждения<input name="warnings" type="number" min="0" value="{{ admin['warnings'] }}" required></label><label>Выговоры<input name="reprimands" type="number" min="0" value="{{ admin['reprimands'] }}" required></label></div><button class="button button-small button-outline">Сохранить итоги</button></form>
+            <form action="/admins/report-stats" method="post" class="form-block"><h3>Исправить одобренный отчёт</h3><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="target_id" value="{{ admin['telegram_id'] }}"><label>Дата отчёта<input name="game_day" type="date" required></label><label>Репорты<input name="answered_reports" type="number" min="0" required></label><label>Наказания<input name="punishments_issued" type="number" min="0" required></label><button class="button button-small button-outline">Обновить отчёт</button></form>
+            <form action="/admins/remove" method="post" class="form-block form-danger"><h3>Снять администратора</h3><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="target_id" value="{{ admin['telegram_id'] }}"><label class="check-label"><input type="checkbox" name="confirm" value="yes" required> Удалить аккаунт и связанные данные</label><button class="button button-small button-danger">Удалить аккаунт</button></form>
+          </div></details>
+        </article>{% endfor %}</div>{% else %}<div class="empty-state"><b>Список пока пуст</b><p>Активных администраторов нет.</p></div>{% endif %}
+      </section>
+
+    {% elif section == 'invites' %}
+      <section class="content-section">
+        <div class="section-heading"><div><p class="eyebrow">ОДНОРАЗОВЫЙ ДОСТУП</p><h2>Выберите должность</h2></div><span class="count-chip">24 часа · 1 использование</span></div>
+        <div class="invite-grid">{% for role in invite_roles %}{% if can_manage(actor_position, role) %}<form action="/invites" method="post"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="position" value="{{ role }}"><button class="invite-option" type="submit"><span class="rank-number">{{ role_ranks[role] }}</span><span><b>{{ role_labels[role] }}</b><small>Создать код приглашения</small></span><span class="invite-arrow">↗</span></button></form>{% endif %}{% endfor %}</div>
+      </section>
+
+    {% elif section == 'positions' %}
+      {% for group, positions in position_groups.items() %}<section class="content-section positions-section">
+        <div class="section-heading"><div><p class="eyebrow">ДОПОЛНИТЕЛЬНЫЕ НАЗНАЧЕНИЯ</p><h2>{{ 'ГОСС' if group == 'goss' else 'ОПГ' }}</h2></div><span class="count-chip">{{ assignments[group]|length }} занято</span></div>
+        <div class="position-list">{% for key, title in positions.items() %}{% set ns = namespace(owner=None) %}{% for assignment in assignments[group] %}{% if assignment['position_key'] == key %}{% set ns.owner = assignment %}{% endif %}{% endfor %}
+          <div class="position-row"><div class="position-title"><span class="position-status {{ 'is-occupied' if ns.owner else '' }}">{{ '❌' if ns.owner else '○' }}</span><b>{{ title }}</b></div>{% if ns.owner %}<div class="position-owner">{{ ns.owner['nickname'] or ns.owner['full_name'] }} <small>ID {{ ns.owner['user_id'] }}</small></div><form action="/positions/{{ key }}/remove" method="post"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="button button-small button-outline">Освободить</button></form>{% else %}<form action="/positions/assign" method="post" class="assign-form"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="position_key" value="{{ key }}"><select name="target_id" required><option value="">Выберите администратора</option>{% for admin in admins %}<option value="{{ admin['telegram_id'] }}">{{ admin['nickname'] or admin['full_name'] }} · {{ admin['telegram_id'] }}</option>{% endfor %}</select><button class="button button-small button-primary">Назначить</button></form>{% endif %}</div>
+        {% endfor %}</div>
+      </section>{% endfor %}
+    {% endif %}
+    <footer class="page-footer"><span>USUPOV RP</span><span>Локальная панель · данные сохраняются в общей SQLite-базе</span></footer>
+  </main>
+</body>
+</html>
